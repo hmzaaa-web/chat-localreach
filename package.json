@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "start": "node server/src/server.js",
     "server": "node server/src/server.js",
     "server:dev": "node --watch server/src/server.js",
     "dev:all": "concurrently \"npm run dev\" \"npm run server:dev\""
