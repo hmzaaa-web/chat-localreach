@@ -1,0 +1,46 @@
+import { io } from 'socket.io-client';
+
+export const API_URL = import.meta.env.VITE_API_URL || '';
+export const backendEnabled = Boolean(API_URL);
+
+async function request(path, options = {}) {
+  const isFormData = options.body instanceof FormData;
+  const response = await fetch(`${API_URL}/api${path}`, {
+    credentials: 'include',
+    ...options,
+    headers: isFormData ? { ...(options.headers || {}) } : { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    body: isFormData || typeof options.body === 'string' || options.body == null ? options.body : JSON.stringify(options.body),
+  });
+  if (response.status === 204) return null;
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.error || 'Request failed');
+  return payload;
+}
+
+export const api = {
+  register: (body) => request('/auth/register', { method: 'POST', body }),
+  login: (body) => request('/auth/login', { method: 'POST', body }),
+  logout: () => request('/auth/logout', { method: 'POST' }),
+  me: () => request('/auth/me'),
+  searchUsers: (search) => request(`/users?search=${encodeURIComponent(search)}`),
+  updateProfile: (body) => request('/users/me', { method: 'PATCH', body }),
+  uploadAvatar: (file) => { const body = new FormData(); body.append('avatar', file); return request('/users/me/avatar', { method: 'POST', body }); },
+  getRequests: () => request('/requests'),
+  sendRequest: (handle) => request('/requests', { method: 'POST', body: { handle } }),
+  decideRequest: (id, decision) => request(`/requests/${id}`, { method: 'PATCH', body: { decision } }),
+  getConversations: () => request('/conversations'),
+  startConversation: (participantId) => request('/conversations', { method: 'POST', body: { participantId } }),
+  getMessages: (id) => request(`/conversations/${id}/messages`),
+  sendMessage: (id, text) => request(`/conversations/${id}/messages`, { method: 'POST', body: { text } }),
+  markRead: (id) => request(`/conversations/${id}/read`, { method: 'PATCH' }),
+  deleteMessage: (conversationId, messageId, scope) => request(`/conversations/${conversationId}/messages/${messageId}`, { method: 'DELETE', body: { scope } }),
+};
+
+export function connectRealtime({ onMessage, onRequest, onRequestUpdate } = {}) {
+  if (!backendEnabled) return null;
+  const socket = io(API_URL, { withCredentials: true, transports: ['websocket', 'polling'] });
+  socket.on('message:new', onMessage);
+  socket.on('request:new', onRequest);
+  socket.on('request:updated', onRequestUpdate);
+  return socket;
+}
