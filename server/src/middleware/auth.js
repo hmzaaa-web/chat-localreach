@@ -4,6 +4,9 @@ import User from '../models/User.js';
 export const ACCESS_COOKIE = 'localreach_access';
 export const REFRESH_COOKIE = 'localreach_refresh';
 
+const secureCookies = process.env.COOKIE_SECURE === 'true' || process.env.NODE_ENV === 'production';
+const sameSite = secureCookies ? 'none' : 'lax';
+
 export function signAccessToken(user) {
   return jwt.sign({ sub: user._id.toString() }, process.env.JWT_SECRET, { expiresIn: '15m' });
 }
@@ -15,8 +18,8 @@ export function signRefreshToken(user) {
 export function setAuthCookie(res, token) {
   res.cookie(ACCESS_COOKIE, token, {
     httpOnly: true,
-    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-    secure: process.env.COOKIE_SECURE === 'true',
+    sameSite,
+    secure: secureCookies,
     maxAge: 15 * 60 * 1000,
   });
 }
@@ -24,15 +27,15 @@ export function setAuthCookie(res, token) {
 export function setRefreshCookie(res, token) {
   res.cookie(REFRESH_COOKIE, token, {
     httpOnly: true,
-    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-    secure: process.env.COOKIE_SECURE === 'true',
+    sameSite,
+    secure: secureCookies,
     maxAge: 30 * 24 * 60 * 60 * 1000,
   });
 }
 
 export function clearAuthCookie(res) {
-  res.clearCookie(ACCESS_COOKIE, { httpOnly: true, sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax', secure: process.env.COOKIE_SECURE === 'true' });
-  res.clearCookie(REFRESH_COOKIE, { httpOnly: true, sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax', secure: process.env.COOKIE_SECURE === 'true' });
+  res.clearCookie(ACCESS_COOKIE, { httpOnly: true, sameSite, secure: secureCookies });
+  res.clearCookie(REFRESH_COOKIE, { httpOnly: true, sameSite, secure: secureCookies });
 }
 
 export async function requireAuth(req, res, next) {
