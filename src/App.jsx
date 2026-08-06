@@ -116,9 +116,34 @@ function requestToPerson(request, direction) {
   return userToPerson(direction === 'received' ? request.from : request.to, direction === 'received' ? 'blue' : 'teal');
 }
 
+function remoteMessage(message) {
+  return { ...message, time: message.time ? formatTime(new Date(message.time)) : formatTime() };
+}
+
+function dedupeConversations(conversations = []) {
+  const unique = new Map();
+  conversations.forEach((conversation) => {
+    const key = conversation.person?.id;
+    if (!key) return;
+    const previous = unique.get(key);
+    if (!previous) {
+      unique.set(key, { ...conversation, messages: (conversation.messages || []).map(remoteMessage) });
+      return;
+    }
+    const messages = [...(previous.messages || []), ...(conversation.messages || []).map(remoteMessage)];
+    unique.set(key, {
+      ...previous,
+      ...conversation,
+      messages: [...new Map(messages.map((message) => [message.id, message])).values()],
+      unread: Math.max(previous.unread || 0, conversation.unread || 0),
+    });
+  });
+  return [...unique.values()];
+}
+
 function remoteConversation(conversation) {
   const person = userToPerson(conversation.person, 'blue');
-  const lastMessage = conversation.lastMessage ? [{ id: `${conversation.id}-last`, text: conversation.lastMessage.text, time: formatTime(new Date(conversation.lastMessage.time)), mine: Boolean(conversation.lastMessage.mine) }] : [];
+  const lastMessage = conversation.lastMessage ? [remoteMessage({ id: `${conversation.id}-last`, text: conversation.lastMessage.text, time: conversation.lastMessage.time, mine: Boolean(conversation.lastMessage.mine) })] : [];
   return { id: conversation.id, person, unread: conversation.unread || 0, messages: lastMessage };
 }
 
@@ -129,7 +154,7 @@ async function loadRemoteAccount(user) {
     password: '',
     incomingRequests: requestsResult.received.map((request) => ({ ...requestToPerson(request, 'received'), id: request.id, note: `@${request.from.handle} wants to connect with you` })),
     outgoingRequests: requestsResult.sent.map((request) => ({ ...requestToPerson(request, 'sent'), id: request.to.id, requestId: request.id, note: 'Request sent' })),
-    conversations: conversationsResult.conversations.map(remoteConversation),
+    conversations: dedupeConversations(conversationsResult.conversations.map(remoteConversation)),
   };
 }
 
@@ -186,18 +211,25 @@ function App() {
 
   useEffect(() => {
     if (!backendEnabled || authScreen || !account.profile?.userId) return undefined;
-    const refreshLists = async () => {
+    const refreshLists = async (conversationId = '') => {
       try {
         const [requestsResult, conversationsResult] = await Promise.all([api.getRequests(), api.getConversations()]);
+        const summaries = conversationsResult.conversations.map(remoteConversation);
+        const detailedMessages = conversationId ? await api.getMessages(conversationId) : null;
         setAccount((current) => ({
           ...current,
           incomingRequests: requestsResult.received.map((request) => ({ ...requestToPerson(request, 'received'), id: request.id, note: `@${request.from.handle} wants to connect with you` })),
           outgoingRequests: requestsResult.sent.map((request) => ({ ...requestToPerson(request, 'sent'), id: request.to.id, requestId: request.id, note: 'Request sent' })),
-          conversations: conversationsResult.conversations.map(remoteConversation),
+          conversations: dedupeConversations(summaries.map((summary) => {
+            const currentConversation = current.conversations.find((item) => item.person.id === summary.person.id);
+            return detailedMessages && summary.id === conversationId
+              ? { ...summary, messages: detailedMessages.messages.map(remoteMessage) }
+              : { ...summary, messages: currentConversation?.messages?.length ? currentConversation.messages : summary.messages };
+          })),
         }));
       } catch { /* The next reconnect or user action will retry. */ }
     };
-    const socket = connectRealtime({ onMessage: refreshLists, onRequest: refreshLists, onRequestUpdate: refreshLists });
+    const socket = connectRealtime({ onMessage: (event) => refreshLists(event?.conversationId), onRequest: () => refreshLists(), onRequestUpdate: () => refreshLists() });
     return () => socket?.close();
   }, [authScreen, account.profile?.userId]);
 
@@ -245,7 +277,7 @@ function App() {
     setMobileMenuOpen(false);
     updateAccount((current) => ({ ...current, conversations: current.conversations.map((item) => item.person.id === person.id ? { ...item, unread: 0 } : item) }));
     if (backendEnabled && conversation) {
-      try { const result = await api.getMessages(conversation.id); updateAccount((current) => ({ ...current, conversations: current.conversations.map((item) => item.id === conversation.id ? { ...item, unread: 0, messages: result.messages } : item) })); await api.markRead(conversation.id); }
+      try { const result = await api.getMessages(conversation.id); updateAccount((current) => ({ ...current, conversations: dedupeConversations(current.conversations.map((item) => item.id === conversation.id ? { ...item, unread: 0, messages: result.messages.map(remoteMessage) } : item)) })); await api.markRead(conversation.id); }
       catch (error) { setToast(error.message); }
     }
   };
@@ -254,16 +286,22 @@ function App() {
     if (!selectedPerson || !text.trim()) return;
     const value = text.trim();
     if (backendEnabled) {
+      const pendingId = `pending-${Date.now()}`;
       try {
         let conversation = account.conversations.find((item) => item.person.id === selectedPerson.id);
         if (!conversation) {
           const result = await api.startConversation(selectedPerson.userId || selectedPerson.id);
           conversation = remoteConversation(result.conversation);
-          updateAccount((current) => ({ ...current, conversations: [...current.conversations, conversation] }));
+          updateAccount((current) => ({ ...current, conversations: dedupeConversations([...current.conversations, conversation]) }));
         }
+        const pendingMessage = { id: pendingId, text: value, time: formatTime(), mine: true, pending: true };
+        updateAccount((current) => ({ ...current, conversations: current.conversations.map((item) => item.id === conversation.id ? { ...item, messages: [...item.messages, pendingMessage], unread: 0 } : item) }));
         const result = await api.sendMessage(conversation.id, value);
-        updateAccount((current) => ({ ...current, conversations: current.conversations.map((item) => item.id === conversation.id ? { ...item, messages: [...item.messages.filter((message) => message.id !== result.message.id), result.message], unread: 0 } : item) }));
-      } catch (error) { setToast(error.message); }
+        updateAccount((current) => ({ ...current, conversations: dedupeConversations(current.conversations.map((item) => item.id === conversation.id ? { ...item, messages: [...item.messages.filter((message) => message.id !== pendingId && message.id !== result.message.id), remoteMessage(result.message)], unread: 0 } : item)) }));
+      } catch (error) {
+        updateAccount((current) => ({ ...current, conversations: current.conversations.map((item) => ({ ...item, messages: item.messages.filter((message) => message.id !== pendingId) })) }));
+        setToast(error.message);
+      }
       return;
     }
     const message = { id: `${Date.now()}-${Math.random()}`, text: value, time: formatTime(), mine: true };
@@ -329,7 +367,14 @@ function App() {
 
   const handleLogin = async (values) => {
     if (backendEnabled) {
-      try { const result = await api.login(values); setAccount(await loadRemoteAccount(result.user)); setAuthScreen(null); setToast('Welcome back'); return ''; }
+      try {
+        const result = await api.login(values);
+        setAccount({ profile: userToProfile(result.user), password: '', incomingRequests: [], outgoingRequests: [], conversations: [] });
+        setAuthScreen(null);
+        setToast('Welcome back');
+        loadRemoteAccount(result.user).then((remoteAccount) => setAccount(remoteAccount)).catch((error) => setToast(error.message));
+        return '';
+      }
       catch (error) { return error.message; }
     }
     const stored = readAccount();

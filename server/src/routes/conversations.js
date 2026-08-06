@@ -20,7 +20,7 @@ function publicConversation(conversation, userId) {
 
 async function getConversationForUser(id, userId) {
   if (!mongoose.isValidObjectId(id)) return null;
-  return Conversation.findOne({ _id: id, participants: userId }).populate('participants');
+  return Conversation.findOne({ _id: id, participants: userId }).populate('participants').sort({ lastMessageAt: -1, updatedAt: -1 });
 }
 
 router.get('/', requireAuth, async (req, res, next) => {
@@ -53,7 +53,7 @@ router.post('/', requireAuth, async (req, res, next) => {
       ],
     });
     if (!connected) return res.status(403).json({ error: 'Accept the connection request before starting a chat' });
-    let conversation = await Conversation.findOne({ participants: { $all: [req.user._id, participant._id] }, $expr: { $eq: [{ $size: '$participants' }, 2] } }).populate('participants');
+    let conversation = await Conversation.findOne({ participants: { $all: [req.user._id, participant._id] }, $expr: { $eq: [{ $size: '$participants' }, 2] } }).sort({ lastMessageAt: -1, updatedAt: -1 }).populate('participants');
     if (!conversation) conversation = await Conversation.create({ participants: [req.user._id, participant._id], unreadBy: new Map() }).then((created) => created.populate('participants'));
     return res.status(201).json({ conversation: publicConversation(conversation, req.user._id) });
   } catch (error) { return next(error); }
@@ -64,8 +64,6 @@ router.get('/:id/messages', requireAuth, async (req, res, next) => {
     const conversation = await getConversationForUser(req.params.id, req.user._id);
     if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
     const messages = await Message.find({ conversation: conversation._id }).populate('sender').sort({ createdAt: 1 }).limit(200);
-    conversation.unreadBy.set(req.user._id.toString(), 0);
-    await conversation.save();
     return res.json({ messages: messages.map((message) => publicMessage(message, req.user._id)) });
   } catch (error) { return next(error); }
 });

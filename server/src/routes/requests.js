@@ -66,7 +66,7 @@ router.patch('/:id', requireAuth, async (req, res, next) => {
       conversation = await Conversation.findOne({
         participants: { $all: [request.from._id, request.to._id] },
         $expr: { $eq: [{ $size: '$participants' }, 2] },
-      }).populate('participants');
+      }).sort({ lastMessageAt: -1, updatedAt: -1 }).populate('participants');
       if (!conversation) {
         conversation = await Conversation.create({ participants: [request.from._id, request.to._id], unreadBy: new Map() });
         conversation = await conversation.populate('participants');
