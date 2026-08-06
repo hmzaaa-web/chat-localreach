@@ -21,9 +21,10 @@ router.post('/register', async (req, res, next) => {
     if (exists) return res.status(409).json({ error: 'Email or unique ID is already in use' });
     const passwordHash = await bcrypt.hash(password, 12);
     const user = await User.create({ name: name.trim(), email: normalizedEmail, handle: normalizedHandle, bio: bio.trim(), passwordHash });
-    setAuthCookie(res, signAccessToken(user));
+    const accessToken = signAccessToken(user);
+    setAuthCookie(res, accessToken);
     setRefreshCookie(res, signRefreshToken(user));
-    return res.status(201).json({ user: user.toPublicJSON() });
+    return res.status(201).json({ user: user.toPublicJSON(), accessToken });
   } catch (error) { return next(error); }
 });
 
@@ -33,9 +34,10 @@ router.post('/login', async (req, res, next) => {
     const normalizedIdentifier = identifier?.trim().toLowerCase().replace(/^@/, '');
     const user = await User.findOne({ $or: [{ email: identifier?.trim().toLowerCase() }, { handle: normalizedIdentifier }] }).select('+passwordHash');
     if (!user || !(await bcrypt.compare(password || '', user.passwordHash))) return res.status(401).json({ error: 'Email, unique ID, or password is incorrect' });
-    setAuthCookie(res, signAccessToken(user));
+    const accessToken = signAccessToken(user);
+    setAuthCookie(res, accessToken);
     setRefreshCookie(res, signRefreshToken(user));
-    return res.json({ user: user.toPublicJSON() });
+    return res.json({ user: user.toPublicJSON(), accessToken });
   } catch (error) { return next(error); }
 });
 
@@ -47,8 +49,9 @@ router.post('/refresh', async (req, res) => {
     if (payload.type !== 'refresh') return res.status(401).json({ error: 'Invalid refresh session' });
     const user = await User.findById(payload.sub);
     if (!user) return res.status(401).json({ error: 'User not found' });
-    setAuthCookie(res, signAccessToken(user));
-    return res.json({ user: user.toPublicJSON() });
+    const accessToken = signAccessToken(user);
+    setAuthCookie(res, accessToken);
+    return res.json({ user: user.toPublicJSON(), accessToken });
   } catch { return res.status(401).json({ error: 'Refresh session expired' }); }
 });
 
