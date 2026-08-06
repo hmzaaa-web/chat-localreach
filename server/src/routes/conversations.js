@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import Conversation from '../models/Conversation.js';
 import Message from '../models/Message.js';
 import User from '../models/User.js';
+import ConnectionRequest from '../models/ConnectionRequest.js';
 import { requireAuth } from '../middleware/auth.js';
 
 const router = Router();
@@ -24,6 +25,17 @@ async function getConversationForUser(id, userId) {
 
 router.get('/', requireAuth, async (req, res, next) => {
   try {
+    const acceptedConnections = await ConnectionRequest.find({
+      status: 'accepted',
+      $or: [{ from: req.user._id }, { to: req.user._id }],
+    }).select('from to').lean();
+    await Promise.all(acceptedConnections.map(async ({ from, to }) => {
+      const existing = await Conversation.findOne({
+        participants: { $all: [from, to] },
+        $expr: { $eq: [{ $size: '$participants' }, 2] },
+      });
+      if (!existing) await Conversation.create({ participants: [from, to], unreadBy: new Map() });
+    }));
     const conversations = await Conversation.find({ participants: req.user._id }).populate('participants').sort({ lastMessageAt: -1, updatedAt: -1 });
     return res.json({ conversations: conversations.map((conversation) => publicConversation(conversation, req.user._id)) });
   } catch (error) { return next(error); }
@@ -33,6 +45,14 @@ router.post('/', requireAuth, async (req, res, next) => {
   try {
     const participant = await User.findById(req.body.participantId);
     if (!participant || participant._id.equals(req.user._id)) return res.status(400).json({ error: 'A valid conversation participant is required' });
+    const connected = await ConnectionRequest.exists({
+      status: 'accepted',
+      $or: [
+        { from: req.user._id, to: participant._id },
+        { from: participant._id, to: req.user._id },
+      ],
+    });
+    if (!connected) return res.status(403).json({ error: 'Accept the connection request before starting a chat' });
     let conversation = await Conversation.findOne({ participants: { $all: [req.user._id, participant._id] }, $expr: { $eq: [{ $size: '$participants' }, 2] } }).populate('participants');
     if (!conversation) conversation = await Conversation.create({ participants: [req.user._id, participant._id], unreadBy: new Map() }).then((created) => created.populate('participants'));
     return res.status(201).json({ conversation: publicConversation(conversation, req.user._id) });

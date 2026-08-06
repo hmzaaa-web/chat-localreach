@@ -283,8 +283,19 @@ function App() {
 
   const decideRequest = async (id, decision) => {
     try {
-      if (backendEnabled) await api.decideRequest(id, decision === 'accept' ? 'accepted' : 'declined');
-      updateAccount((current) => ({ ...current, incomingRequests: current.incomingRequests.filter((request) => request.id !== id) }));
+      const request = account.incomingRequests.find((item) => item.id === id);
+      const accepted = decision === 'accept';
+      const result = backendEnabled ? await api.decideRequest(id, accepted ? 'accepted' : 'declined') : null;
+      const createdConversation = accepted
+        ? (result?.conversation ? remoteConversation(result.conversation) : request ? { id: `conversation-${request.userId}`, person: { ...request, id: request.userId }, unread: 0, messages: [] } : null)
+        : null;
+      updateAccount((current) => ({
+        ...current,
+        incomingRequests: current.incomingRequests.filter((item) => item.id !== id),
+        conversations: createdConversation && !current.conversations.some((item) => item.person.id === createdConversation.person.id)
+          ? [createdConversation, ...current.conversations]
+          : current.conversations,
+      }));
       setToast(decision === 'accept' ? 'Connection accepted' : 'Request declined');
     } catch (error) { setToast(error.message); }
   };
@@ -334,7 +345,14 @@ function App() {
 
   const handleRegister = async (values) => {
     if (backendEnabled) {
-      try { const result = await api.register(values); setAccount(await loadRemoteAccount(result.user)); setAuthScreen(null); setActiveView('dashboard'); setToast('Your account is ready'); return ''; }
+      try {
+        const result = await api.register(values);
+        setAccount({ profile: userToProfile(result.user), password: '', incomingRequests: [], outgoingRequests: [], conversations: [] });
+        setAuthScreen(null);
+        setActiveView('dashboard');
+        setToast('Your account is ready');
+        return '';
+      }
       catch (error) { return error.message; }
     }
     const existing = readAccount();
@@ -521,7 +539,7 @@ function People({ profile, outgoingRequests, conversations, openChat, setToast, 
   const knownIds = new Set([...outgoingRequests.map((person) => person.id), ...conversations.map((conversation) => conversation.person.id)]);
   const suggestions = peopleSource.filter((person) => person.handle !== profile.handle && !knownIds.has(person.id));
   const connect = (person) => onConnect(person);
-  return <><PageHeader eyebrow="Your network" title="Find people." description="Connect with someone using their unique Chat.LocalReach ID." /><section className="people-search-card surface-card"><div className="people-search-label"><span className="number-badge">01</span><div><h2>Search by unique ID</h2><p>Ask a friend for their handle, then start a conversation.</p></div></div><div className="big-search"><span>@</span><input value={query} onChange={(event) => { setQuery(event.target.value); setSearched(false); }} onKeyDown={(event) => event.key === 'Enter' && setSearched(true)} placeholder="e.g. aman.design" aria-label="Search by unique ID" /><Button icon="search" onClick={() => setSearched(true)}>Search</Button></div>{searched && <div className="search-result-wrap"><div className="eyebrow">{results.length ? 'People you may know' : 'No exact match'}</div>{results.slice(0, 3).map((person) => <div className="search-result" key={person.id}><Avatar person={person} size="md" online={person.id === 'rumman'} /><div><strong>{person.name}</strong><span>@{person.handle}</span><p>Building something thoughtful, one connection at a time.</p></div><Button onClick={() => connect(person)} disabled={outgoingRequests.some((item) => item.id === person.id)} variant="secondary" icon="userPlus">{outgoingRequests.some((item) => item.id === person.id) ? 'Request sent' : 'Connect'}</Button></div>)}</div>}</section><div className="people-lower-grid"><section className="surface-card people-list-card"><SectionTitle eyebrow="A little closer" title="People you may know" action={<span className="muted small">{suggestions.length} people</span>} />{suggestions.length ? suggestions.slice(0, 5).map((person) => <div className="person-list-row" key={person.id}><Avatar person={person} size="sm" /><div><strong>{person.name}</strong><span>@{person.handle}</span></div><Button variant="ghost" onClick={() => openChat(person)}>Open chat <Icon name="arrowUpRight" size={14} /></Button></div>) : <EmptyInline title="No new people yet" detail="Search by ID to find another connection." />}</section><section className="connect-note"><div className="note-mark">✦</div><div className="eyebrow">A better way to connect</div><h2>No phone number.<br /><span>No algorithm.</span></h2><p>Chat.LocalReach keeps your social graph human: you choose who gets your ID, and you choose who gets your time.</p><Button variant="dark" icon="copy" onClick={copyId}>Share your ID</Button></section></div></>;
+  return <><PageHeader eyebrow="Your network" title="Find people." description="Connect with someone using their unique Chat.LocalReach ID." /><section className="people-search-card surface-card"><div className="people-search-label"><span className="number-badge">01</span><div><h2>Search by unique ID</h2><p>Ask a friend for their handle, then start a conversation.</p></div></div><div className="big-search"><span>@</span><input value={query} onChange={(event) => { setQuery(event.target.value); setSearched(false); }} onKeyDown={(event) => event.key === 'Enter' && setSearched(true)} placeholder="e.g. aman.design" aria-label="Search by unique ID" /><Button icon="search" onClick={() => setSearched(true)}>Search</Button></div>{searched && <div className="search-result-wrap"><div className="eyebrow">{results.length ? 'People you may know' : 'No exact match'}</div>{results.slice(0, 3).map((person) => { const conversation = conversations.find((item) => item.person.id === person.id); const pending = outgoingRequests.some((item) => item.id === person.id); return <div className="search-result" key={person.id}><Avatar person={person} size="md" online={person.id === 'rumman'} /><div><strong>{person.name}</strong><span>@{person.handle}</span><p>Building something thoughtful, one connection at a time.</p></div>{conversation ? <Button onClick={() => openChat(person)} variant="primary" icon="message">Chat</Button> : <Button onClick={() => connect(person)} disabled={pending} variant="secondary" icon="userPlus">{pending ? 'Request sent' : 'Connect'}</Button>}</div>; })}</div>}</section><div className="people-lower-grid"><section className="surface-card people-list-card"><SectionTitle eyebrow="A little closer" title="People you may know" action={<span className="muted small">{suggestions.length} people</span>} />{suggestions.length ? suggestions.slice(0, 5).map((person) => { const conversation = conversations.find((item) => item.person.id === person.id); return <div className="person-list-row" key={person.id}><Avatar person={person} size="sm" /><div><strong>{person.name}</strong><span>@{person.handle}</span></div>{conversation ? <Button variant="ghost" onClick={() => openChat(person)}>Open chat <Icon name="arrowUpRight" size={14} /></Button> : <Button variant="ghost" onClick={() => connect(person)}>Connect <Icon name="userPlus" size={14} /></Button>}</div>; }) : <EmptyInline title="No new people yet" detail="Search by ID to find another connection." />}</section><section className="connect-note"><div className="note-mark">✦</div><div className="eyebrow">A better way to connect</div><h2>No phone number.<br /><span>No algorithm.</span></h2><p>Chat.LocalReach keeps your social graph human: you choose who gets your ID, and you choose who gets your time.</p><Button variant="dark" icon="copy" onClick={copyId}>Share your ID</Button></section></div></>;
 }
 
 function Requests({ requests: requestList, outgoingRequests, onDecide, setToast }) {
@@ -561,8 +579,18 @@ function AuthScreen({ mode, setMode, onLogin, onRegister }) {
   const isRegister = mode === 'register';
   const [form, setForm] = useState({ name: '', email: '', identifier: '', handle: '', password: '', confirmPassword: '' });
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const update = (key, value) => setForm((current) => ({ ...current, [key]: value }));
-  const submit = async (event) => { event.preventDefault(); if (isRegister && form.password !== form.confirmPassword) { setError('Passwords do not match.'); return; } const result = isRegister ? await onRegister(form) : await onLogin(form); setError(result || ''); };
+  const submit = async (event) => {
+    event.preventDefault();
+    if (submitting) return;
+    if (isRegister && form.password !== form.confirmPassword) { setError('Passwords do not match.'); return; }
+    setSubmitting(true);
+    try {
+      const result = isRegister ? await onRegister(form) : await onLogin(form);
+      setError(result || '');
+    } finally { setSubmitting(false); }
+  };
   return <div className="auth-screen"><div className="auth-visual"><Brand /><div className="auth-visual-copy"><div className="eyebrow">A quieter kind of social</div><h1>Keep the good<br /><span>conversations close.</span></h1><p>Chat.LocalReach is a private space for the people you actually want to hear from.</p></div><div className="auth-orbit"><div className="orbit-pill">@your.unique.id</div><div className="orbit-pill orbit-pill-two">✦ private by design</div><div className="orbit-disc"><Icon name="message" size={46} /></div></div><div className="auth-footer">© 2026 Chat.LocalReach <span>Made for real conversations.</span></div></div><div className="auth-panel"><div className="auth-security-note"><Icon name="lock" size={16} /> Secure account access</div><div className="auth-form-wrap"><div className="eyebrow">{isRegister ? 'Create your space' : 'Welcome back'}</div><h2>{isRegister ? 'Make an account.' : 'Log in to continue.'}</h2><p className="muted">{isRegister ? 'Your unique ID is your place in the network.' : 'The conversations you care about are waiting.'}</p>{error && <div className="auth-error" role="alert">{error}</div>}<form onSubmit={submit} className="auth-form">{isRegister && <label>Full name<input value={form.name} onChange={(event) => update('name', event.target.value)} placeholder="e.g. Hamza Khan" required /></label>}<label>{isRegister ? 'Email' : 'Email or unique ID'}<input value={isRegister ? form.email : form.identifier} onChange={(event) => update(isRegister ? 'email' : 'identifier', event.target.value)} placeholder={isRegister ? 'you@example.com' : 'you@example.com or @your.id'} required /></label>{isRegister && <label>Choose a unique ID<div className="input-prefix"><span>@</span><input value={form.handle} onChange={(event) => update('handle', event.target.value)} placeholder="your.id" required /></div></label>}{isRegister && <label>About you<textarea value={form.bio || ''} onChange={(event) => update('bio', event.target.value)} placeholder="A short line about yourself (optional)" /></label>}<label>Password<input value={form.password} onChange={(event) => update('password', event.target.value)} type="password" placeholder="••••••••••" required /></label>{isRegister && <label>Confirm password<input value={form.confirmPassword} onChange={(event) => update('confirmPassword', event.target.value)} type="password" placeholder="••••••••••" required /></label>}{!isRegister && <div className="forgot-row"><span>Keep me signed in</span><button type="button" onClick={() => setError('Password reset will connect to the backend email flow.')}>Forgot password?</button></div>}<Button type="submit" className="auth-submit">{isRegister ? 'Create account' : 'Log in'} <Icon name="arrowUpRight" size={17} /></Button></form><div className="auth-switch">{isRegister ? 'Already have an account?' : 'New to LocalReach?'} <button onClick={() => { setError(''); setMode(isRegister ? 'login' : 'register'); }}>{isRegister ? 'Log in' : 'Create an account'}</button></div></div></div></div>;
 }
 
