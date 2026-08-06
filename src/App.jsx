@@ -117,7 +117,10 @@ function requestToPerson(request, direction) {
 }
 
 function remoteMessage(message) {
-  return { ...message, time: message.time ? formatTime(new Date(message.time)) : formatTime() };
+  const rawTime = message?.time;
+  if (!rawTime) return { ...(message || {}), time: formatTime() };
+  const parsedTime = rawTime instanceof Date ? rawTime : new Date(rawTime);
+  return { ...(message || {}), time: Number.isNaN(parsedTime.getTime()) ? String(rawTime) : formatTime(parsedTime) };
 }
 
 function dedupeConversations(conversations = []) {
@@ -139,6 +142,10 @@ function dedupeConversations(conversations = []) {
     });
   });
   return [...unique.values()];
+}
+
+function lastMessageFor(conversation) {
+  return (conversation?.messages || []).at(-1);
 }
 
 function remoteConversation(conversation) {
@@ -302,11 +309,11 @@ function App() {
           updateAccount((current) => ({ ...current, conversations: dedupeConversations([...current.conversations, conversation]) }));
         }
         const pendingMessage = { id: pendingId, text: value, time: formatTime(), mine: true, pending: true };
-        updateAccount((current) => ({ ...current, conversations: current.conversations.map((item) => item.id === conversation.id ? { ...item, messages: [...item.messages, pendingMessage], unread: 0 } : item) }));
+        updateAccount((current) => ({ ...current, conversations: current.conversations.map((item) => item.id === conversation.id ? { ...item, messages: [...(item.messages || []), pendingMessage], unread: 0 } : item) }));
         const result = await api.sendMessage(conversation.id, value);
-        updateAccount((current) => ({ ...current, conversations: dedupeConversations(current.conversations.map((item) => item.id === conversation.id ? { ...item, messages: [...item.messages.filter((message) => message.id !== pendingId && message.id !== result.message.id), remoteMessage(result.message)], unread: 0 } : item)) }));
+        updateAccount((current) => ({ ...current, conversations: dedupeConversations(current.conversations.map((item) => item.id === conversation.id ? { ...item, messages: [...(item.messages || []).filter((message) => message.id !== pendingId && message.id !== result.message.id), remoteMessage(result.message)], unread: 0 } : item)) }));
       } catch (error) {
-        updateAccount((current) => ({ ...current, conversations: current.conversations.map((item) => ({ ...item, messages: item.messages.filter((message) => message.id !== pendingId) })) }));
+        updateAccount((current) => ({ ...current, conversations: current.conversations.map((item) => ({ ...item, messages: (item.messages || []).filter((message) => message.id !== pendingId) })) }));
         setToast(error.message);
       }
       return;
@@ -315,7 +322,7 @@ function App() {
     updateAccount((current) => {
       const exists = current.conversations.some((item) => item.person.id === selectedPerson.id);
       const conversations = exists
-        ? current.conversations.map((item) => item.person.id === selectedPerson.id ? { ...item, person: selectedPerson, unread: 0, messages: [...item.messages, message] } : item)
+        ? current.conversations.map((item) => item.person.id === selectedPerson.id ? { ...item, person: selectedPerson, unread: 0, messages: [...(item.messages || []), message] } : item)
         : [...current.conversations, { id: `conversation-${selectedPerson.id}`, person: selectedPerson, unread: 0, messages: [message] }];
       return { ...current, conversations };
     });
@@ -369,7 +376,7 @@ function App() {
 
   const notifications = [
     ...account.incomingRequests.map((request) => ({ id: `request-${request.id}`, icon: 'userPlus', title: `${request.name} sent a connection request`, detail: `@${request.handle}`, view: 'requests' })),
-    ...account.conversations.filter((item) => item.unread).map((item) => ({ id: `chat-${item.id}`, icon: 'message', title: `New message from ${item.person.name}`, detail: item.messages.at(-1)?.text || 'Open conversation', view: 'chats', person: item.person })),
+    ...account.conversations.filter((item) => item.unread).map((item) => ({ id: `chat-${item.id}`, icon: 'message', title: `New message from ${item.person.name}`, detail: lastMessageFor(item)?.text || 'Open conversation', view: 'chats', person: item.person })),
   ];
 
   const handleLogin = async (values) => {
@@ -505,7 +512,7 @@ function Dashboard({ profile, requests, conversations, openChat, navigate, copyI
       <section className="hero-card card-grid-texture"><div className="hero-copy"><span className="hero-kicker"><span className="status-dot" /> Your space is ready</span><h2>Talk to the people<br /><span>you care about.</span></h2><p>Your unique ID makes finding the right person feel effortless.</p><Button variant="dark" icon="arrowUpRight" onClick={() => navigate('people')}>Find someone</Button></div><div className="hero-art" aria-hidden="true"><div className="speech speech-one">Hi!</div><div className="speech speech-two">•••</div><div className="hero-star">✦</div></div></section>
       <section className="search-card surface-card"><div className="section-heading"><div><div className="eyebrow">Quick connect</div><h3>Find people by ID</h3></div><span className="number-badge">01</span></div><p className="muted">Know their ID? Jump straight into a new connection.</p><div className="inline-form"><input placeholder="e.g. aman.design" aria-label="Unique ID" /><Button icon="search" onClick={() => navigate('people')}>Search</Button></div><div className="hint-row"><Icon name="sparkles" size={14} /> No phone numbers. No noise. Just people.</div></section>
       <section className="requests-card surface-card"><SectionTitle eyebrow="Keep the circle growing" title="Connection requests" action={<button className="text-button" onClick={() => navigate('requests')}>View all <Icon name="arrowUpRight" size={14} /></button>} />{requests.length ? <div className="request-list">{requests.slice(0, 2).map((request) => <MiniRequest key={request.id} request={request} onDecide={onDecide} />)}</div> : <EmptyInline title="No new request" detail="Your connection requests will appear here." />}</section>
-      <section className="chats-card surface-card"><SectionTitle eyebrow="Pick up where you left off" title="Recent chats" action={<button className="text-button" onClick={() => navigate('chats')}>View all <Icon name="arrowUpRight" size={14} /></button>} />{conversations.length ? <div className="recent-list">{conversations.slice(0, 4).map((conversation) => <ChatRow key={conversation.id} person={conversation.person} preview={conversation.messages.at(-1)?.text} time={conversation.messages.at(-1)?.time} unread={conversation.unread} onClick={() => openChat(conversation.person)} />)}</div> : <EmptyInline title="No Chat" detail="Start a conversation to see it here." />}</section>
+      <section className="chats-card surface-card"><SectionTitle eyebrow="Pick up where you left off" title="Recent chats" action={<button className="text-button" onClick={() => navigate('chats')}>View all <Icon name="arrowUpRight" size={14} /></button>} />{conversations.length ? <div className="recent-list">{conversations.slice(0, 4).map((conversation) => { const lastMessage = lastMessageFor(conversation); return <ChatRow key={conversation.id} person={conversation.person} preview={lastMessage?.text} time={lastMessage?.time} unread={conversation.unread} onClick={() => openChat(conversation.person)} />; })}</div> : <EmptyInline title="No Chat" detail="Start a conversation to see it here." />}</section>
       <section className="share-card surface-card"><div><div className="eyebrow">Make it easy to find you</div><h3>Share your<br /><span>unique ID.</span></h3><p className="muted">One short handle is all someone needs to start a conversation.</p><Button icon="copy" onClick={copyId}>Copy my ID</Button></div><div className="share-art"><div className="share-card-shape" /><Icon name="userPlus" size={54} /></div></section>
       <section className="privacy-strip surface-card"><div className="privacy-icon"><Icon name="shield" size={23} /></div><div><strong>Private by design.</strong><span>Your conversations are only for the people in them.</span></div><button className="text-button" onClick={() => navigate('privacy')}>Learn more <Icon name="arrowUpRight" size={14} /></button></section>
     </div>
@@ -528,7 +535,7 @@ function ChatRow({ person, onClick, active = false, preview = 'No messages yet',
 
 function Chats({ conversations, selectedPerson, setSelectedPerson, conversationOpen, setConversationOpen, sendMessage, openChat, navigate, updateAccount, setToast }) {
   const [query, setQuery] = useState('');
-  const chatPeople = useMemo(() => conversations.map((conversation) => ({ ...conversation.person, preview: conversation.messages.at(-1)?.text || 'No messages yet', time: conversation.messages.at(-1)?.time || '', unread: conversation.unread || 0 })), [conversations]);
+  const chatPeople = useMemo(() => conversations.map((conversation) => { const lastMessage = lastMessageFor(conversation); return { ...conversation.person, preview: lastMessage?.text || 'No messages yet', time: lastMessage?.time || '', unread: conversation.unread || 0 }; }), [conversations]);
   const filtered = useMemo(() => chatPeople.filter((person) => `${person.name} ${person.handle}`.toLowerCase().includes(query.toLowerCase())), [chatPeople, query]);
   const selectedConversation = selectedPerson ? conversations.find((conversation) => conversation.person.id === selectedPerson.id) : null;
   const startChat = () => navigate('people');
@@ -560,11 +567,12 @@ function Conversation({ person, open, close, messages, sendMessage, setToast, up
     if (action === 'forward') { setDraft(`Forwarded: ${message.text}`); setToast('Message ready to forward'); return; }
     if (action === 'copy') { try { await navigator.clipboard.writeText(message.text); } catch { /* clipboard can be unavailable */ } setToast('Message copied'); return; }
     if (action === 'delete' || action === 'deleteEveryone') {
-      updateAccount((current) => ({ ...current, conversations: current.conversations.map((item) => item.person.id === person.id ? { ...item, messages: item.messages.filter((entry) => entry.id !== message.id) } : item) }));
+      updateAccount((current) => ({ ...current, conversations: current.conversations.map((item) => item.person.id === person.id ? { ...item, messages: (item.messages || []).filter((entry) => entry.id !== message.id) } : item) }));
       setToast(action === 'deleteEveryone' ? 'Message deleted for everyone' : 'Message deleted for you');
     }
   };
-  const filteredMessages = search.trim() ? messages.filter((message) => message.text.toLowerCase().includes(search.toLowerCase())) : messages;
+  const safeMessages = Array.isArray(messages) ? messages : [];
+  const filteredMessages = search.trim() ? safeMessages.filter((message) => String(message.text || '').toLowerCase().includes(search.toLowerCase())) : safeMessages;
   const onAttachment = (event) => { const file = event.target.files?.[0]; if (!file) return; setAttachmentInput(file.name); setDraft(`[Attachment] ${file.name}`); event.target.value = ''; };
 
   return <section className={`conversation-panel ${open ? 'open' : ''}`}>
