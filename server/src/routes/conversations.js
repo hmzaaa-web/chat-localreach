@@ -36,7 +36,7 @@ router.get('/', requireAuth, async (req, res, next) => {
       });
       if (!existing) await Conversation.create({ participants: [from, to], unreadBy: new Map() });
     }));
-    const conversations = await Conversation.find({ participants: req.user._id }).populate('participants').sort({ lastMessageAt: -1, updatedAt: -1 });
+    const conversations = await Conversation.find({ participants: req.user._id, deletedFor: { $ne: req.user._id } }).populate('participants').sort({ lastMessageAt: -1, updatedAt: -1 });
     return res.json({ conversations: conversations.map((conversation) => publicConversation(conversation, req.user._id)) });
   } catch (error) { return next(error); }
 });
@@ -55,7 +55,19 @@ router.post('/', requireAuth, async (req, res, next) => {
     if (!connected) return res.status(403).json({ error: 'Accept the connection request before starting a chat' });
     let conversation = await Conversation.findOne({ participants: { $all: [req.user._id, participant._id] }, $expr: { $eq: [{ $size: '$participants' }, 2] } }).sort({ lastMessageAt: -1, updatedAt: -1 }).populate('participants');
     if (!conversation) conversation = await Conversation.create({ participants: [req.user._id, participant._id], unreadBy: new Map() }).then((created) => created.populate('participants'));
+    else if (conversation.deletedFor?.some((userId) => userId.equals(req.user._id))) {
+      await Conversation.updateOne({ _id: conversation._id }, { $pull: { deletedFor: req.user._id } });
+    }
     return res.status(201).json({ conversation: publicConversation(conversation, req.user._id) });
+  } catch (error) { return next(error); }
+});
+
+router.delete('/:id', requireAuth, async (req, res, next) => {
+  try {
+    const conversation = await getConversationForUser(req.params.id, req.user._id);
+    if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
+    await Conversation.updateOne({ _id: conversation._id }, { $addToSet: { deletedFor: req.user._id } });
+    return res.status(204).send();
   } catch (error) { return next(error); }
 });
 

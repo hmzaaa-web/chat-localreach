@@ -541,7 +541,16 @@ function Chats({ conversations, selectedPerson, setSelectedPerson, conversationO
   const startChat = () => navigate('people');
   return <div className={`chat-layout ${conversationOpen ? 'conversation-is-open' : ''}`}>
     <section className="chat-list-panel"><div className="chat-list-header"><div><div className="eyebrow">Your conversations</div><h1>Chats <span className="count-pill">{chatPeople.length}</span></h1></div><button className="icon-button boxed" onClick={startChat} aria-label="New chat"><Icon name="edit" size={18} /></button></div><div className="chat-search"><Icon name="search" size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search chats..." aria-label="Search chats" /></div><div className="chat-list-scroll">{filtered.length ? filtered.map((person) => <ChatRow key={person.id} person={person} preview={person.preview} time={person.time} unread={person.unread} active={selectedPerson?.id === person.id} onClick={() => { setSelectedPerson(person); setConversationOpen(true); updateAccount((current) => ({ ...current, conversations: current.conversations.map((item) => item.person.id === person.id ? { ...item, unread: 0 } : item) })); }} />) : <div className="chat-list-empty"><Icon name="message" size={22} /><strong>{query ? 'No matching chat' : 'No Chat'}</strong><span>{query ? 'Try another name or ID.' : 'Your conversations will appear here.'}</span>{!query && <Button variant="secondary" icon="plus" onClick={startChat}>Start a chat</Button>}</div>}</div></section>
-    <Conversation person={selectedPerson} open={conversationOpen && Boolean(selectedPerson)} close={() => setConversationOpen(false)} messages={selectedConversation?.messages || []} sendMessage={sendMessage} setToast={setToast} updateAccount={updateAccount} onDeleteConversation={() => { updateAccount((current) => ({ ...current, conversations: current.conversations.filter((item) => item.person.id !== selectedPerson?.id) })); setSelectedPerson(null); setConversationOpen(false); setToast('Conversation deleted'); }} />
+    <Conversation person={selectedPerson} open={conversationOpen && Boolean(selectedPerson)} close={() => setConversationOpen(false)} messages={selectedConversation?.messages || []} sendMessage={sendMessage} setToast={setToast} updateAccount={updateAccount} onDeleteConversation={async () => {
+      if (backendEnabled && selectedConversation?.id) {
+        try { await api.deleteConversation(selectedConversation.id); }
+        catch (error) { setToast(error.message); return; }
+      }
+      updateAccount((current) => ({ ...current, conversations: current.conversations.filter((item) => item.person.id !== selectedPerson?.id) }));
+      setSelectedPerson(null);
+      setConversationOpen(false);
+      setToast('Conversation deleted for you');
+    }} />
   </div>;
 }
 
