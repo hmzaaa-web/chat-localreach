@@ -105,7 +105,7 @@ function normalizeAccount(value) {
 }
 
 function userToPerson(user, tone = 'blue') {
-  return { id: user.id || user._id, userId: user.id || user._id, name: user.name, handle: user.handle, initials: makeInitials(user.name), tone, avatarUrl: user.avatarUrl || '' };
+  return { id: user.id || user._id, userId: user.id || user._id, name: user.name, handle: user.handle, initials: makeInitials(user.name), tone, avatarUrl: user.avatarUrl || '', connectionStatus: user.connectionStatus || 'none' };
 }
 
 function userToProfile(user) {
@@ -270,12 +270,19 @@ function App() {
   };
 
   const openChat = async (person) => {
-    const conversation = account.conversations.find((item) => item.person.id === person.id);
+    let conversation = account.conversations.find((item) => item.person.id === person.id);
     setSelectedPerson(conversation?.person || person);
     setConversationOpen(true);
     setActiveView('chats');
     setMobileMenuOpen(false);
     updateAccount((current) => ({ ...current, conversations: current.conversations.map((item) => item.person.id === person.id ? { ...item, unread: 0 } : item) }));
+    if (backendEnabled && !conversation && person.connectionStatus === 'connected') {
+      try {
+        const result = await api.startConversation(person.userId || person.id);
+        conversation = remoteConversation(result.conversation);
+        updateAccount((current) => ({ ...current, conversations: dedupeConversations([...current.conversations, conversation]) }));
+      } catch (error) { setToast(error.message); }
+    }
     if (backendEnabled && conversation) {
       try { const result = await api.getMessages(conversation.id); updateAccount((current) => ({ ...current, conversations: dedupeConversations(current.conversations.map((item) => item.id === conversation.id ? { ...item, unread: 0, messages: result.messages.map(remoteMessage) } : item)) })); await api.markRead(conversation.id); }
       catch (error) { setToast(error.message); }
@@ -574,11 +581,17 @@ function MessageBubble({ message, onAction }) {
   return <div className={`message-line ${message.mine ? 'mine' : 'theirs'}`}><div className="message-bubble-wrap"><div className="message-bubble">{message.reply && <div className="reply-preview"><span>Reply</span><strong>{message.reply}</strong></div>}<p>{message.text}</p><time>{message.time}{message.mine && <span className="double-check">✓✓</span>}</time></div><div className="message-actions"><button className="message-menu-trigger" onClick={() => setMenuOpen((value) => !value)} aria-label="Message actions"><Icon name="more" size={15} /></button>{menuOpen && <div className="message-action-menu"><button onClick={() => { onAction('reply', message); setMenuOpen(false); }}><Icon name="reply" size={14} /> Reply</button><button onClick={() => { onAction('forward', message); setMenuOpen(false); }}><Icon name="forward" size={14} /> Forward</button><button onClick={() => { onAction('copy', message); setMenuOpen(false); }}><Icon name="copy" size={14} /> Copy</button><button className="danger" onClick={() => { onAction('deleteEveryone', message); setMenuOpen(false); }}><Icon name="trash" size={14} /> Delete for everyone</button><button className="danger" onClick={() => { onAction('delete', message); setMenuOpen(false); }}><Icon name="trash" size={14} /> Delete for me</button></div>}</div></div></div>;
 }
 
-function People({ profile, outgoingRequests, conversations, openChat, setToast, copyId, onConnect }) {
+function People({ profile, outgoingRequests, conversations: existingConversations, openChat, setToast, copyId, onConnect }) {
   const [query, setQuery] = useState('');
   const [searched, setSearched] = useState(false);
   const [remotePeople, setRemotePeople] = useState([]);
   useEffect(() => { if (backendEnabled) api.searchUsers('').then(({ users }) => setRemotePeople(users.map((user) => userToPerson(user)))).catch(() => {}); }, []);
+  useEffect(() => {
+    if (!backendEnabled || !searched) return;
+    api.searchUsers(query).then(({ users }) => setRemotePeople(users.map((user) => userToPerson(user)))).catch(() => {});
+  }, [searched]);
+  const connectedPeople = remotePeople.filter((person) => person.connectionStatus === 'connected' && !existingConversations.some((conversation) => conversation.person.id === person.id)).map((person) => ({ id: `connection-${person.id}`, person, unread: 0, messages: [] }));
+  const conversations = [...existingConversations, ...connectedPeople];
   const peopleSource = backendEnabled ? remotePeople : directoryPeople;
   const results = peopleSource.filter((person) => person.handle !== profile.handle && `${person.name} ${person.handle}`.toLowerCase().includes(query.toLowerCase()));
   const knownIds = new Set([...outgoingRequests.map((person) => person.id), ...conversations.map((conversation) => conversation.person.id)]);

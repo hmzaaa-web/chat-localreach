@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import User from '../models/User.js';
+import ConnectionRequest from '../models/ConnectionRequest.js';
 import { requireAuth } from '../middleware/auth.js';
 
 const router = Router();
@@ -23,7 +24,23 @@ router.get('/', requireAuth, async (req, res, next) => {
     const search = req.query.search?.trim().toLowerCase();
     const filter = search ? { _id: { $ne: req.user._id }, $or: [{ handle: { $regex: search, $options: 'i' } }, { name: { $regex: search, $options: 'i' } }] } : { _id: { $ne: req.user._id } };
     const users = await User.find(filter).sort({ createdAt: -1 }).limit(25);
-    return res.json({ users: users.map((user) => user.toPublicJSON()) });
+    const userIds = users.map((user) => user._id);
+    const relationships = await ConnectionRequest.find({
+      $or: [
+        { from: req.user._id, to: { $in: userIds } },
+        { from: { $in: userIds }, to: req.user._id },
+      ],
+      status: { $in: ['pending', 'accepted'] },
+    }).select('from to status').lean();
+    const statusByUserId = new Map();
+    relationships.forEach((relationship) => {
+      const otherId = relationship.from.toString() === req.user._id.toString() ? relationship.to.toString() : relationship.from.toString();
+      const status = relationship.status === 'accepted'
+        ? 'connected'
+        : relationship.from.toString() === req.user._id.toString() ? 'pending_sent' : 'pending_received';
+      statusByUserId.set(otherId, status);
+    });
+    return res.json({ users: users.map((user) => ({ ...user.toPublicJSON(), connectionStatus: statusByUserId.get(user._id.toString()) || 'none' })) });
   } catch (error) { return next(error); }
 });
 
